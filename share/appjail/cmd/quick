@@ -2399,6 +2399,8 @@ quick_set_tagged()
 
 	parameters="$1"; quick_reqoption "tagged" "${parameters}"
 
+	local interface vlan_set
+
 	interface=`lib_jailparam_name "${parameters}" :`
 	vlan_set=`lib_jailparam_value "${parameters}" :`
 
@@ -2428,6 +2430,8 @@ quick_set_untagged()
 	local parameters
 
 	parameters="$1"; quick_reqoption "untagged" "${parameters}"
+
+	local interface vlanid
 
 	interface=`lib_jailparam_name "${parameters}" :`
 	vlanid=`lib_jailparam_value "${parameters}" :`
