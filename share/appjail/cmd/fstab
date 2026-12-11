@@ -345,7 +345,7 @@ _fstab_pre_mount_nullfs()
 
 		type="socket"
 	else
-		lib_err ${EX_NOINPUT} "This file system only accepts the \`file\` and \`directory\` types."
+		lib_err ${EX_NOINPUT} "This file system only accepts the \`file\`, \`socket\` and \`directory\` types."
 	fi
 
 	echo "${type}"
