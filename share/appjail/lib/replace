@@ -334,45 +334,44 @@ lib_mk_replace_var()
 	lib_replace_escaped_macrovars "${file}" "${old}"
 }
 
-lib_replace()
+lib_replace_raw()
 {
 	local str="$1" old="$2" new="$3"
 	if [ -z "${str}" -o -z "${old}" -o -z "${new}" ]; then
-		lib_err ${EX_USAGE} "usage: lib_replace str old new"
+		lib_err ${EX_USAGE} "usage: lib_replace_raw str old new"
 	fi
 
 	# Replaces
 	new=`printf "%s" "${new}" | sed -Ee 's/([&#])/\\\\\\1/g'`
 	str=`printf "%s" "${str}" | sed -Ee "s#(^%${old}|([^%])%${old})#\2${new}#g"`
 
+	printf "%s\n" "${str}"
+}
+
+lib_replace()
+{
 	# Escape %%
-	printf "%s\n" "${str}" | sed -Ee "s#%%#%#g"
+	lib_replace_raw "$1" "$2" "$3" | sed -Ee "s#%%#%#g"
 }
 
 lib_multi_replace()
 {
-	local str old new
-
-	str="$1"; shift
+	local str="$1"; shift
 
 	if [ -z "${str}" -o $# -eq 0 ]; then
 		lib_err ${EX_USAGE} "usage: lib_multi_replace str [[old new] ...]"
 	fi
 
 	while [ $# -gt 0 ]; do
-		old="$1"
-		new="$2"
-
-		shift 2
-
-		if [ -z "${old}" -o -z "${new}" ]; then
-			lib_multi_replace
+		if [ $# -lt 2 ]; then
+			lib_err ${EX_USAGE} "usage: lib_multi_replace str [[old new] ...]"
 		fi
 
-		str=`lib_replace "${str}" "${old}" "${new}"`
+		str=`lib_replace_raw "${str}" "$1" "$2"`
+		shift 2
 	done
 
-	echo "${str}"
+	printf "%s\n" "${str}" | sed -Ee 's/%%/%/g'
 }
 
 lib_remove_ltrim()
