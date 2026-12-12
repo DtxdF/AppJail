@@ -77,6 +77,7 @@ QUICK_KEY_LABELS="labels"
 QUICK_KEY_LIMITS="limits"
 QUICK_KEY_META="meta"
 QUICK_KEY_NAT="nat"
+QUICK_KEY_NETHOOK="nethook"
 QUICK_KEY_NETWORK="network"
 QUICK_KEY_NONAT="nonat"
 QUICK_KEY_SLAAC="slaac"
@@ -160,6 +161,7 @@ QUICK_OPTION_MACADDR=0
 QUICK_OPTION_META=0
 QUICK_OPTION_MOUNT_DEVFS="${DEFAULT_MOUNT_DEVFS}"
 QUICK_OPTION_NAT=0
+QUICK_OPTION_NETHOOK=0
 QUICK_OPTION_NETWORK=0
 QUICK_OPTION_NONAT=0
 QUICK_OPTION_OSARCH="${FREEBSD_ARCH}"
@@ -235,7 +237,7 @@ quick_main()
 		option=`lib_jailparam_name "${option}" =`
 
 		case "${option}" in
-			alias|boot|brandelf|brandelf_abi|bridge|clone+jail|clone+release|container|copy|copydir|cpuset|create_args|defaultrouter|defaultrouter6|depend|devfs_ruleset|device|dhcp|env|ephemeral|empty|expose|file|files|from|fstab|healthcheck|ifconfig|ifconfig6|import+jail|import+root|initscript|ip4|ip4_disable|ip4_inherit|ip6|ip6_disable|ip6_inherit|jng|label|limits|linuxfs|login|login_user|macaddr|meta|mount_devfs|nat|network|noboot|nomount_devfs|nonat|nologin|nooverwrite|noresolv_conf|norestart|norun|nostart|notzdata|osarch|osversion|overwrite|pkg|priority|release|resolv_conf|restart|run|run_args|run_env|secret|slaac|start|start_args|start_env|stop_args|stop_env|sysrc|tagged|template|tiny+import|tmpdir|type|tzdata|untagged|virtualnet|vnet|volume|x11|zfs+import+jail|zfs+import+root) quick_set_${option} "${value}" ;;
+			alias|boot|brandelf|brandelf_abi|bridge|clone+jail|clone+release|container|copy|copydir|cpuset|create_args|defaultrouter|defaultrouter6|depend|devfs_ruleset|device|dhcp|env|ephemeral|empty|expose|file|files|from|fstab|healthcheck|ifconfig|ifconfig6|import+jail|import+root|initscript|ip4|ip4_disable|ip4_inherit|ip6|ip6_disable|ip6_inherit|jng|label|limits|linuxfs|login|login_user|macaddr|meta|mount_devfs|nat|nethook|network|noboot|nomount_devfs|nonat|nologin|nooverwrite|noresolv_conf|norestart|norun|nostart|notzdata|osarch|osversion|overwrite|pkg|priority|release|resolv_conf|restart|run|run_args|run_env|secret|slaac|start|start_args|start_env|stop_args|stop_env|sysrc|tagged|template|tiny+import|tmpdir|type|tzdata|untagged|virtualnet|vnet|volume|x11|zfs+import+jail|zfs+import+root) quick_set_${option} "${value}" ;;
 			*) lib_err ${EX_NOINPUT} -- "${option}: option not found." ;;
 		esac
 	done
@@ -1793,6 +1795,30 @@ quick_run_virtualnet()
 			lib_err ${EX_DATAERR} -- "${interface}: invalid interface name."
 		fi
 
+		if [ ${QUICK_OPTION_NETHOOK} -eq 1 ]; then
+			lib_keys_list "${QUICK_KEY_NETHOOK}" | sort -n | while IFS= read -r nro
+			do
+				iface=`lib_keys_get "${QUICK_KEY_NETHOOK}" "${nro}" "interface"`
+
+				if [ "${iface}" != "${virtualnet}" ]; then
+					continue
+				fi
+
+				hook=`lib_keys_get "${QUICK_KEY_NETHOOK}" "${nro}" "hook"`
+				hook=`lib_multi_replace "${hook}" b "${virtualnet}" i "ea_${interface}"`
+
+				escape_hook=`lib_escape_string "${hook}"`
+
+				if ! lib_keys_check "${QUICK_KEY_NETHOOK}" "${nro}/poststop"; then
+					lib_ajconf set -It "${QUICK_TEMP_TEMPLATE}" \
+						exec.created="\"${escape_hook}\""
+				else
+					lib_ajconf set -It "${QUICK_TEMP_TEMPLATE}" \
+						exec.poststop="\"${escape_hook}\""
+				fi
+			done
+		fi
+
 		ip4=`lib_keys_get "${QUICK_KEY_VIRTUALNET}" "${virtualnet}" "ip4"`
 		if lib_check_empty "${ip4}"; then
 			ip4="forceauto"
@@ -2457,6 +2483,79 @@ quick_set_untagged()
 	QUICK_OPTION_UNTAGGED=1
 }
 
+quick_set_nethook()
+{
+	local params="$1"
+	if lib_check_empty "${params}"; then
+		lib_err ${EX_DATAERR} "nethook syntax: interface:hook [poststop]"
+	fi
+
+	params=`lib_split_jailparams "${params}"` || exit $?
+	local total_items=`printf "%s\n" "${params}" | wc -l`
+	local current_index=0
+
+	local interface= hook=
+	local poststop=0
+
+	local arg parameter value
+	while [ ${current_index} -lt ${total_items} ]; do
+		current_index=$((current_index+1))
+
+		arg=`printf "%s\n" "${params}" | sed -n "${current_index}p"`
+		if lib_check_empty "${arg}"; then
+			continue
+		fi
+
+		if [ -z "${interface}" ]; then
+			interface="${arg}"
+			continue
+		fi
+
+		parameter=`lib_jailparam_name "${arg}" :`
+		value=`lib_jailparam_value "${arg}" :`
+
+		case "${parameter}" in
+			poststop)
+				poststop=1
+				;;
+			*)
+				lib_err ${EX_DATAERR} -- "${parameter} (nethook): parameter not found."
+				;;
+		esac
+	done
+
+	if lib_check_empty "${interface}"; then
+		quick_set_nethook # usage
+	fi
+
+	hook=`lib_jailparam_value "${interface}" :`
+	interface=`lib_jailparam_name "${interface}" :`
+
+	if lib_check_empty "${interface}" || lib_check_empty "${hook}"; then
+		quick_set_nethook # usage
+	fi
+
+	if lib_check_ifacelen "${interface}"; then
+		lib_err ${EX_DATAERR} -- "${interface}: interface name too long."
+	fi
+
+	if ! lib_check_interfacename "${interface}"; then
+		lib_err ${EX_DATAERR} -- "${interface}: invalid interface name."
+	fi
+
+	local nro
+
+	lib_keys_mk "${QUICK_KEY_NETHOOK}"
+	nro=`lib_keys_append "${QUICK_KEY_NETHOOK}" "interface" "${interface}"`
+	lib_keys_set "${QUICK_KEY_NETHOOK}" "${nro}" "hook" "${hook}"
+
+	if [ ${poststop} -eq 1 ]; then
+		lib_keys_set "${QUICK_KEY_NETHOOK}" "${nro}" "poststop"
+	fi
+
+	QUICK_OPTION_NETHOOK=1
+}
+
 quick_run_bridge()
 {
 	if [ ${QUICK_OPTION_BRIDGE} -eq 0 ]; then
@@ -2472,8 +2571,54 @@ quick_run_bridge()
 	do
 		lib_debug "Configuring ${QUICK_JAILNAME} to use ${bridge} bridge ..."
 
+		if [ ${QUICK_OPTION_NETHOOK} -eq 1 ]; then
+			lib_keys_list "${QUICK_KEY_NETHOOK}" | sort -n | while IFS= read -r nro
+			do
+				iface=`lib_keys_get "${QUICK_KEY_NETHOOK}" "${nro}" "interface"`
+
+				if [ "${iface}" != "${bridge}" ]; then
+					continue
+				fi
+
+				hook=`lib_keys_get "${QUICK_KEY_NETHOOK}" "${nro}" "hook"`
+				hook=`lib_replace "${hook}" b "${bridge}"`
+				escape_hook=`lib_escape_string "${hook}"`
+
+				if ! lib_keys_check "${QUICK_KEY_NETHOOK}" "${nro}/poststop"; then
+					lib_ajconf set -It "${QUICK_TEMP_TEMPLATE}" \
+						exec.created="\"${escape_hook}\""
+				else
+					lib_ajconf set -It "${QUICK_TEMP_TEMPLATE}" \
+						exec.poststop="\"${escape_hook}\""
+				fi
+			done
+		fi
+
 		epairs=`lib_keys_get "${QUICK_KEY_BRIDGE}" "${bridge}" "epairs"`
 		for epair in ${epairs}; do
+			if [ ${QUICK_OPTION_NETHOOK} -eq 1 ]; then
+				lib_keys_list "${QUICK_KEY_NETHOOK}" | sort -n | while IFS= read -r nro
+				do
+					iface=`lib_keys_get "${QUICK_KEY_NETHOOK}" "${nro}" "interface"`
+
+					if [ "${iface}" != "sa_${epair}" ]; then
+						continue
+					fi
+
+					hook=`lib_keys_get "${QUICK_KEY_NETHOOK}" "${nro}" "hook"`
+					hook=`lib_multi_replace "${hook}" b "${bridge}" i "sa_${epair}"`
+					escape_hook=`lib_escape_string "${hook}"`
+
+					if ! lib_keys_check "${QUICK_KEY_NETHOOK}" "${nro}/poststop"; then
+						lib_ajconf set -It "${QUICK_TEMP_TEMPLATE}" \
+							exec.created="\"${escape_hook}\""
+					else
+						lib_ajconf set -It "${QUICK_TEMP_TEMPLATE}" \
+							exec.poststop="\"${escape_hook}\""
+					fi
+				done
+			fi
+
 			untagged=
 			if [ ${QUICK_OPTION_UNTAGGED} -eq 1 ] && lib_keys_check "${QUICK_KEY_UNTAGGED}" "sa_${epair}/vlanid"; then
 				untagged=`lib_keys_get "${QUICK_KEY_UNTAGGED}" "sa_${epair}" "vlanid"`
@@ -2503,6 +2648,29 @@ quick_run_bridge()
 
 		interfaces=`lib_keys_get "${QUICK_KEY_BRIDGE}" "${bridge}" "interfaces"`
 		for interface in ${interfaces}; do
+			if [ ${QUICK_OPTION_NETHOOK} -eq 1 ]; then
+				lib_keys_list "${QUICK_KEY_NETHOOK}" | sort -n | while IFS= read -r nro
+				do
+					iface=`lib_keys_get "${QUICK_KEY_NETHOOK}" "${nro}" "interface"`
+
+					if [ "${iface}" != "${interface}" ]; then
+						continue
+					fi
+
+					hook=`lib_keys_get "${QUICK_KEY_NETHOOK}" "${nro}" "hook"`
+					hook=`lib_multi_replace "${hook}" b "${bridge}" i "${interface}"`
+					escape_hook=`lib_escape_string "${hook}"`
+
+					if ! lib_keys_check "${QUICK_KEY_NETHOOK}" "${nro}/poststop"; then
+						lib_ajconf set -It "${QUICK_TEMP_TEMPLATE}" \
+							exec.created="\"${escape_hook}\""
+					else
+						lib_ajconf set -It "${QUICK_TEMP_TEMPLATE}" \
+							exec.poststop="\"${escape_hook}\""
+					fi
+				done
+			fi
+
 			untagged=
 			if [ ${QUICK_OPTION_UNTAGGED} -eq 1 ] && lib_keys_check "${QUICK_KEY_UNTAGGED}" "${interface}/vlanid"; then
 				untagged=`lib_keys_get "${QUICK_KEY_UNTAGGED}" "${interface}" "vlanid"`
